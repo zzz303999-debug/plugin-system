@@ -95,7 +95,14 @@ func Load(dir, filename string) *LoadedPlugin {
 		}
 	}
 
+	// Go plugin returns a *T for interface-typed exported symbols.
+	// Try direct interface assertion first, then *interface.
 	plg, ok := sym.(pluginapi.Plugin)
+	if !ok {
+		if pplg, ok2 := sym.(*pluginapi.Plugin); ok2 {
+			plg, ok = *pplg, true
+		}
+	}
 	if !ok {
 		return &LoadedPlugin{
 			FilePath: fullPath,
