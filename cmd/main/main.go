@@ -1,10 +1,10 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,6 +18,7 @@ func main() {
 	listFlag := flag.Bool("list", false, "List all plugins and exit")
 	enableFlag := flag.String("enable", "", "Enable a plugin by name")
 	disableFlag := flag.String("disable", "", "Disable a plugin by name")
+	watchFlag := flag.Bool("watch", false, "Watch for plugin changes and execute (hot loading demo)")
 	flag.Parse()
 
 	log.SetPrefix("[plugin-system] ")
@@ -64,17 +65,22 @@ func main() {
 		return
 	}
 
+	if *watchFlag {
+		fmt.Println("Watching for plugin changes... (Ctrl+C to stop)")
+		for {
+			if err := mgr.LoadAll(); err != nil {
+				log.Printf("Reload error: %v", err)
+			}
+			executeAll(mgr)
+			time.Sleep(5 * time.Second)
+		}
+	}
+
 	// --- Default: execute all enabled plugins ---
 	executeAll(mgr)
 }
 
 func executeAll(mgr *plugin.Manager) {
-	enabled := mgr.GetEnabled()
-	if len(enabled) == 0 {
-		fmt.Println("No enabled plugins to execute.")
-		os.Exit(0)
-	}
-
 	input := map[string]interface{}{
 		"message": "hello plugin system",
 		"numbers": []interface{}{10.0, 20.0, 30.0},
@@ -82,28 +88,23 @@ func executeAll(mgr *plugin.Manager) {
 	}
 
 	fmt.Println(strings.Repeat("=", 50))
-	fmt.Println("  Plugin Execution Results")
+	fmt.Println("  Plugin Execution (Concurrent with 5s timeout)")
 	fmt.Println(strings.Repeat("=", 50))
 
-	start := time.Now()
-	for _, lp := range enabled {
-		fmt.Printf("\n[%s v%s]\n", lp.Plugin.Name(), lp.Plugin.Version())
+	results := mgr.RunAll(context.Background(), input, 5*time.Second)
 
-		t0 := time.Now()
-		output, err := lp.Plugin.Run(input)
-		elapsed := time.Since(t0)
-
-		if err != nil {
-			fmt.Printf("  FAIL (%v): %v\n", elapsed, err)
-			continue
-		}
-		fmt.Printf("  OK (%v)\n", elapsed)
-		for k, v := range output {
-			fmt.Printf("    %s: %v\n", k, v)
+	for _, res := range results {
+		fmt.Printf("\n[%s v%s]\n", res.Name, res.Version)
+		if res.Error != "" {
+			fmt.Printf("  FAIL (%v): %v\n", res.Elapsed, res.Error)
+		} else {
+			fmt.Printf("  OK (%v)\n", res.Elapsed)
+			for k, v := range res.Data {
+				fmt.Printf("    %s: %v\n", k, v)
+			}
 		}
 	}
-
-	fmt.Printf("\nTotal: %v\n", time.Since(start))
+	fmt.Println(strings.Repeat("-", 50))
 }
 
 func printPluginList(mgr *plugin.Manager) {

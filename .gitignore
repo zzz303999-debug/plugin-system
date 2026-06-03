@@ -1,6 +1,7 @@
 # Build output
 bin/
 build/
+plugin-system
 
 # IDE
 .idea/
@@ -11,3 +12,7 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Documentation and requirements
+CLAUDE.md
+需求.md

@@ -1,10 +1,22 @@
 package plugin
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sync"
+	"time"
 )
+
+// ExecutionResult represents the outcome of a single plugin execution.
+type ExecutionResult struct {
+	Name    string                 `json:"name"`
+	Version string                 `json:"version"`
+	Data    map[string]interface{} `json:"data,omitempty"`
+	Error   string                 `json:"error,omitempty"`
+	Elapsed time.Duration          `json:"elapsed"`
+}
 
 // Manager orchestrates plugin discovery, loading, and lifecycle.
 // It applies configuration (enabled/disabled) and provides
@@ -127,4 +139,67 @@ func (m *Manager) ListInfos() []Info {
 		out = append(out, lp.Info())
 	}
 	return out
+}
+
+// RunAll executes all enabled plugins concurrently with a timeout.
+// It catches panics in plugins to ensure error isolation.
+func (m *Manager) RunAll(ctx context.Context, data map[string]interface{}, timeout time.Duration) []ExecutionResult {
+	enabled := m.GetEnabled()
+	results := make([]ExecutionResult, len(enabled))
+	var wg sync.WaitGroup
+
+	for i, lp := range enabled {
+		wg.Add(1)
+		go func(idx int, p *LoadedPlugin) {
+			defer wg.Done()
+			results[idx] = m.runPlugin(ctx, p, data, timeout)
+		}(i, lp)
+	}
+
+	wg.Wait()
+	return results
+}
+
+func (m *Manager) runPlugin(ctx context.Context, lp *LoadedPlugin, data map[string]interface{}, timeout time.Duration) (res ExecutionResult) {
+	res.Name = lp.Plugin.Name()
+	res.Version = lp.Plugin.Version()
+
+	// Setup timeout context if provided
+	runCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	start := time.Now()
+	done := make(chan struct{})
+
+	var output map[string]interface{}
+	var err error
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+			}
+			close(done)
+		}()
+		output, err = lp.Plugin.Run(data)
+	}()
+
+	select {
+	case <-done:
+		res.Elapsed = time.Since(start)
+		if err != nil {
+			res.Error = err.Error()
+		} else {
+			res.Data = output
+		}
+	case <-runCtx.Done():
+		res.Elapsed = time.Since(start)
+		res.Error = fmt.Sprintf("execution timed out: %v", runCtx.Err())
+	}
+
+	return res
 }

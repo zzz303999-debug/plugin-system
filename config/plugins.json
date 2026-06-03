@@ -1,5 +1,13 @@
 [
   {
+    "name": "logger",
+    "enabled": true
+  },
+  {
+    "name": "faulty",
+    "enabled": true
+  },
+  {
     "name": "example",
     "enabled": true
   }
